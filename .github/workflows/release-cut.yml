@@ -1214,6 +1214,7 @@ jobs:
     uses: ./.github/workflows/release-javascript.yml
     with:
       ref: ${{ needs.cut.outputs.release_sha }}
+      dev_build: ${{ github.repository == 'hugolrf/orca' }}
       runner: ubuntu-latest
     secrets:
       ORCA_POSTHOG_WRITE_KEY: ${{ secrets.ORCA_POSTHOG_WRITE_KEY }}
@@ -1248,6 +1249,8 @@ jobs:
             platform: win
             release_command: 'node $(if (Test-Path config/scripts/native-build/node-addons/ensure-native-runtime.mjs) { "config/scripts/native-build/node-addons/ensure-native-runtime.mjs" } else { "config/scripts/ensure-native-runtime.mjs" }) --runtime=electron; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm exec electron-builder --config config/electron-builder.config.cjs --win --publish never'
             win_arch: x64
+            win_installer: dist/orca-windows-setup.exe
+            win_blockmap: dist/orca-windows-setup.exe.blockmap
             win_unpacked_dir: dist/win-unpacked
             win_update_manifest: latest.yml
             eb_cache_path: |
@@ -1259,6 +1262,8 @@ jobs:
             release_command: 'node $(if (Test-Path config/scripts/native-build/node-addons/ensure-native-runtime.mjs) { "config/scripts/native-build/node-addons/ensure-native-runtime.mjs" } else { "config/scripts/ensure-native-runtime.mjs" }) --runtime=electron; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }; pnpm exec electron-builder --config config/electron-builder.config.cjs --win --arm64 --publish never'
             windows_arm64_build: '1'
             win_arch: arm64
+            win_installer: dist/orca-windows-setup-arm64.exe
+            win_blockmap: dist/orca-windows-setup-arm64.exe.blockmap
             win_unpacked_dir: dist/win-arm64-unpacked
             win_update_manifest: latest-arm64.yml
             eb_cache_path: |
@@ -1513,6 +1518,9 @@ jobs:
       - name: Build app
         shell: bash
         run: |
+          if [ "$DISABLE_TELEMETRY" = "true" ]; then
+            unset ORCA_BUILD_IDENTITY ORCA_DIAGNOSTICS_TOKEN_URL ORCA_POSTHOG_WRITE_KEY
+          fi
           if [ "$SHARED_JAVASCRIPT" = true ]; then
             RELEASE_JAVASCRIPT_ARTIFACT='config/scripts/release/javascript-artifacts/release-javascript-artifact.mjs'
             if [ ! -f "$RELEASE_JAVASCRIPT_ARTIFACT" ]; then
@@ -1527,6 +1535,7 @@ jobs:
           # Why: Vite's web build crossed Node's default old-space ceiling on
           # the macOS release runner, leaving v1.4.2-rc.8 as an incomplete draft.
           NODE_OPTIONS: --max-old-space-size=4096
+          DISABLE_TELEMETRY: ${{ github.repository == 'hugolrf/orca' }}
           ORCA_BUILD_IDENTITY: ${{ steps.tag-classify.outputs.identity }}
           SHARED_JAVASCRIPT: ${{ needs.release-javascript.outputs.supported }}
           ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA: ${{ needs.release-javascript.outputs.source_sha }}
@@ -1692,12 +1701,19 @@ jobs:
             Get-Item -LiteralPath $file
           }
 
+      - name: Publish unsigned Windows release artifacts
+        if: startsWith(matrix.platform, 'win') && github.repository == 'hugolrf/orca'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ needs.cut.outputs.tag }}" "${{ matrix.win_installer }}" "${{ matrix.win_blockmap }}" "dist/${{ matrix.win_update_manifest }}" --clobber --repo "${{ github.repository }}"
+
       # #7785/#23383: sign inner PE zip, including captured NSIS uninstaller, then rebuild/sign installer; SignPath cannot deep-sign inside NSIS and this avoids a third approval.
 
       # Stage only unsigned PE files; preserve existing vendor signatures such as Microsoft OpenConsole.
       - name: Stage unsigned inner PE files for signing
         id: stage-inner
-        if: startsWith(matrix.platform, 'win') && github.run_attempt == 1
+        if: startsWith(matrix.platform, 'win') && github.run_attempt == 1 && github.repository != 'hugolrf/orca'
         shell: pwsh
         run: |
           $root = Resolve-Path $env:WIN_UNPACKED_DIR
@@ -1753,7 +1769,7 @@ jobs:
           Write-Host 'Staged the NSIS uninstaller for signing: uninstaller\orca-uninstaller.exe'
 
       - name: Upload Windows unsigned inner binaries for batched signing
-        if: startsWith(matrix.platform, 'win') && github.run_attempt == 1 && steps.stage-inner.outcome == 'success'
+        if: startsWith(matrix.platform, 'win') && github.run_attempt == 1 && github.repository != 'hugolrf/orca' && steps.stage-inner.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: orca-windows-inner-stage-${{ needs.cut.outputs.tag }}-${{ matrix.win_arch }}
@@ -1766,7 +1782,7 @@ jobs:
 
       # include-hidden-files preserves dotfiles like resources/orcad-template/native-chat-visuals/.claude-plugin/plugin.json.
       - name: Upload Windows unpacked app for batched installer repack
-        if: startsWith(matrix.platform, 'win') && github.run_attempt == 1 && steps.stage-inner.outcome == 'success'
+        if: startsWith(matrix.platform, 'win') && github.run_attempt == 1 && github.repository != 'hugolrf/orca' && steps.stage-inner.outcome == 'success'
         uses: actions/upload-artifact@v7
         with:
           name: orca-windows-unpacked-${{ needs.cut.outputs.tag }}-${{ matrix.win_arch }}
@@ -1788,7 +1804,7 @@ jobs:
 
       # Check telemetry after pack; Windows reruns skip rebuilding dist/ so guard them.
       - name: Verify telemetry constants present in app.asar
-        if: "!startsWith(matrix.platform, 'win') || github.run_attempt == 1"
+        if: github.repository != 'hugolrf/orca' && (!startsWith(matrix.platform, 'win') || github.run_attempt == 1)
         run: node config/scripts/desktop-build/telemetry-contracts/verify-telemetry-constants.mjs
 
   # Batch x64 + ARM64 Windows signing into 2 total SignPath approvals (1 inner-binaries zip + 1 installers zip) instead of 4.
@@ -1836,6 +1852,22 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
+          if [ "$GITHUB_REPOSITORY" = "hugolrf/orca" ]; then
+            required=(
+              orca-windows-setup.exe
+              orca-windows-setup.exe.blockmap
+              latest.yml
+              orca-windows-setup-arm64.exe
+              orca-windows-setup-arm64.exe.blockmap
+              latest-arm64.yml
+            )
+            release_assets="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | .assets[] | select(.size > 0 and (.state == null or .state == \"uploaded\")) | .name")"
+            for asset in "${required[@]}"; do
+              grep -Fxq "$asset" <<<"$release_assets" || { echo "::error::Unsigned Windows asset missing from $TAG: $asset"; exit 1; }
+            done
+            echo "run_signing=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ "$GITHUB_RUN_ATTEMPT" = "1" ]; then
             echo "run_signing=true" >> "$GITHUB_OUTPUT"
             exit 0
