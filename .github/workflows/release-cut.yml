@@ -21,7 +21,7 @@ on:
         type: string
         default: main
       dry_run:
-        description: Validate a cut without pushing anything. Builds and verifies a placeholder release commit on ref, and from main also mints the release App token and checks its access read-only.
+        description: Validate a cut without pushing anything. Builds and verifies a placeholder release commit on ref, and from main also checks GITHUB_TOKEN push access.
         required: false
         default: false
         type: boolean
@@ -734,9 +734,6 @@ jobs:
             echo "Publishing behavior is controlled by the existing job dependencies; this summary does not change release gating."
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # Only job that can read the release App key. It runs no release-source code (no working tree, no Node, hooks off)
-  # and binds what it pushes to the dispatch inputs and GitHub itself, not to prepare's word: prepare runs source code.
-  # Why the App: GITHUB_TOKEN can't push a tag whose commit carries .github/workflows changes versus main.
   cut:
     needs:
       - resolve
@@ -835,40 +832,28 @@ jobs:
             awk -v v="$VERSION" '!done && /^  "version": "[^"]*",$/ { print "  \"version\": \"" v "\","; done = 1; next } { print }') ||
             fail "package.json differs from the source beyond its version"
 
-      # Mint before moving main, so a key or App problem fails the cut before anything is pushed.
-      - name: Mint release App token
-        id: app-token
-        if: needs.resolve.outputs.recovered_tag == ''
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
-        with:
-          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-workflows: write
-
-      # Read-only proof of the token: repo scope, plus a write-access handshake that sends no refs or objects.
-      - name: Check release App token access (dry run)
+      - name: Check GITHUB_TOKEN access (dry run)
         if: (github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          repos="$(gh api installation/repositories --jq '[.repositories[].full_name] | join(",")')"
-          if [[ "$repos" != "$GITHUB_REPOSITORY" ]]; then
-            echo "::error::Release App token reaches '$repos'; expected exactly $GITHUB_REPOSITORY."
+          repo="$(gh api "repos/$GITHUB_REPOSITORY" --jq .full_name)"
+          if [[ "$repo" != "$GITHUB_REPOSITORY" ]]; then
+            echo "::error::GITHUB_TOKEN resolved '$repo'; expected $GITHUB_REPOSITORY."
             exit 1
           fi
           auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
             git push --dry-run origin "refs/tags/$TAG:refs/tags/$TAG"
-          echo "Dry run: the release App token can reach $GITHUB_REPOSITORY with push access; nothing was pushed."
+          echo "Dry run: GITHUB_TOKEN can reach $GITHUB_REPOSITORY with push access; nothing was pushed."
 
       # Main moves only when the source is still its exact tip, checked here rather than taken from prepare.
       - name: Fast-forward main to the release commit
         if: needs.resolve.outputs.recovered_tag == '' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           main_sha="$(git ls-remote origin refs/heads/main | cut -f1)"
@@ -890,17 +875,17 @@ jobs:
             exit 1
           fi
 
-      - name: Push release tag with the release App
+      - name: Push release tag
         if: needs.resolve.outputs.recovered_tag == '' && !(github.event_name == 'workflow_dispatch' && inputs.dry_run)
         env:
-          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          auth="$(printf 'x-access-token:%s' "$APP_TOKEN" | base64 -w0)"
+          auth="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
           echo "::add-mask::$auth"
           if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.$GITHUB_SERVER_URL/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
               git push origin "refs/tags/$TAG:refs/tags/$TAG"; then
-            echo "::error::App push of $TAG failed. Manual fallback: download this run's release-tag-bundle artifact, run 'git fetch release-tag.bundle refs/tags/$TAG:refs/tags/$TAG && git push origin refs/tags/$TAG', then re-dispatch Cut Release with the same kind and ref; it recovers the pushed tag."
+            echo "::error::Push of $TAG failed. Manual fallback: download this run's release-tag-bundle artifact, run 'git fetch release-tag.bundle refs/tags/$TAG:refs/tags/$TAG && git push origin refs/tags/$TAG', then re-dispatch Cut Release with the same kind and ref; it recovers the pushed tag."
             exit 1
           fi
 
