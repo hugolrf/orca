@@ -14,6 +14,7 @@ jobs:
       ORCA_BACKGROUND_LAUNCH: '1'
       ORCA_WINDOWS_ARM64_BUILD: '1'
       ORCA_RELEASE_JAVASCRIPT_BUILD_IDENTITY: dev
+      ORCA_DIAGNOSTICS_TOKEN_URL: https://orca.dev/diagnostics/token
       ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA: db10cbea7be78f7fe75f040ffbc970a81a1941fc
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
