@@ -48,7 +48,7 @@ jobs:
   # the workflow commit's own scripts, so prepare runs source code with a read-only token and no say in the version.
   resolve:
     # Limit version/tag mutations to canonical repo; fork schedules must not diverge their main and conflict upstream.
-    if: github.repository == 'stablyai/orca'
+    if: github.repository == 'stablyai/orca' || github.repository == 'hugolrf/orca'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

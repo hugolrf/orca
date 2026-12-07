@@ -9,6 +9,7 @@ import { JIRA_STATUS_FILTER_RUNTIME_CAPABILITY } from '../jira/jira-quick-filter
 import { JIRA_SAVED_FILTER_RUNTIME_CAPABILITY } from '../jira/jira-saved-filter-capability'
 
 export const TASK_SOURCE_CONTEXT_RUNTIME_CAPABILITY = 'task-source-context.v1' as const
+export const AZURE_TASKS_RUNTIME_CAPABILITY = 'azure-tasks.v1' as const
 export const GITHUB_CANONICAL_DETAILS_RUNTIME_CAPABILITY = 'github.canonical-details.v1' as const
 export const GITHUB_EXACT_DETAILS_READ_INTENT_RUNTIME_CAPABILITY =
   'github.exact-details-read-intent.v1' as const
@@ -21,6 +22,7 @@ export const JIRA_MOBILE_CONNECT_RUNTIME_CAPABILITY = 'jira.mobile-connect.v1' a
 
 export const TASK_SOURCE_RUNTIME_CAPABILITIES = [
   TASK_SOURCE_CONTEXT_RUNTIME_CAPABILITY,
+  AZURE_TASKS_RUNTIME_CAPABILITY,
   GITHUB_CANONICAL_DETAILS_RUNTIME_CAPABILITY,
   GITHUB_EXACT_DETAILS_READ_INTENT_RUNTIME_CAPABILITY,
   GITHUB_ACCOUNT_EXPECTATION_RUNTIME_CAPABILITY,

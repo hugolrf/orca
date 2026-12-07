@@ -1,8 +1,10 @@
+import { useContext } from 'react'
+import { AzureTaskSelection } from './azure/selection'
 import type { TaskPageComposerActionsModel } from './use-task-page-composer-actions'
 import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip'
 import { Button } from '@/components/ui/button'
 import { useTranslate } from '@/i18n/use-translate'
-import { ExternalLink } from 'lucide-react'
+import { Cloud, ExternalLink } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/class-names'
 import { LinearScopeSelector } from '@/components/task-page/source-selection/linear-scope-selector'
@@ -20,6 +22,7 @@ export function TaskPageSourceBar({
   model: TaskPageComposerActionsModel
 }): React.JSX.Element | null {
   const t = useTranslate()
+  const azure = useContext(AzureTaskSelection)
   const {
     openTaskPage,
     updateSettings,
@@ -56,7 +59,7 @@ export function TaskPageSourceBar({
         data-contextual-tour-target="tasks-source-filters"
       >
         {visibleSourceOptions.map((source) => {
-          const active = taskSource === source.id
+          const active = !azure?.selected && taskSource === source.id
           const sourceAvailabilityNotice = taskSourceAvailabilityNoticeByProvider[source.id] ?? null
           const sourceDisabled = source.disabled || sourceAvailabilityNotice?.blocking
           return (
@@ -69,6 +72,7 @@ export function TaskPageSourceBar({
                     if (sourceAvailabilityNotice?.blocking) {
                       return
                     }
+                    azure?.select(false)
                     taskSourceManuallyChangedRef.current = true
                     openTaskPage(
                       {
@@ -109,8 +113,32 @@ export function TaskPageSourceBar({
             </Tooltip>
           )
         })}
+        {azure ? (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                onClick={() => azure.select(true)}
+                data-task-source="azure"
+                aria-label={t('tasks.azure.name', 'Azure DevOps')}
+                aria-pressed={azure.selected}
+                className={cn(
+                  'flex size-6 items-center justify-center rounded-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  azure.selected
+                    ? 'bg-muted text-foreground'
+                    : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                )}
+              >
+                <Cloud className="size-3.5" />
+              </button>
+            </TooltipTrigger>
+            <TooltipContent side="bottom" sideOffset={6}>
+              {t('tasks.azure.name', 'Azure DevOps')}
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
       </div>
-      {taskSource === 'linear' && linearConnected ? (
+      {!azure?.selected && taskSource === 'linear' && linearConnected ? (
         <div className="flex min-w-0 items-center gap-1.5" title={taskSourceContextSummary.title}>
           <LinearScopeSelector
             className="h-7 min-w-0 shrink"
@@ -161,7 +189,7 @@ export function TaskPageSourceBar({
           </Tooltip>
         </div>
       ) : null}
-      {taskSource === 'jira' && jiraConnected ? (
+      {!azure?.selected && taskSource === 'jira' && jiraConnected ? (
         <div className="flex min-w-0 items-center gap-1.5" title={taskSourceContextSummary.title}>
           {jiraSites.length > 1 ? (
             <Select

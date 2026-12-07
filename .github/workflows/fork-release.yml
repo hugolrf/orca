@@ -1,0 +1,69 @@
+name: Fork Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      kind:
+        description: Release kind
+        required: true
+        type: choice
+        default: rc
+        options:
+          - rc
+          - patch
+          - minor
+          - major
+      ref:
+        description: Branch, tag, or SHA to release from
+        required: true
+        type: string
+        default: main
+      dry_run:
+        description: Validate without publishing
+        required: true
+        type: boolean
+        default: true
+      version:
+        description: Exact version or empty for automatic
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: fork-release
+  cancel-in-progress: false
+
+jobs:
+  identity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: package.json
+      - run: node config/scripts/release/verify-fork-identity.mjs
+
+  dispatch:
+    needs: identity
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_KIND: ${{ inputs.kind }}
+          RELEASE_REF: ${{ inputs.ref }}
+          RELEASE_DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_VERSION: ${{ inputs.version }}
+        run: >-
+          gh workflow run release-cut.yml
+          --repo "$GITHUB_REPOSITORY"
+          --ref "$GITHUB_REF_NAME"
+          -f kind="$RELEASE_KIND"
+          -f ref="$RELEASE_REF"
+          -f dry_run="$RELEASE_DRY_RUN"
+          -f version="$RELEASE_VERSION"
