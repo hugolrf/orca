@@ -1,3 +1,5 @@
+import { useContext } from 'react'
+import { AzureTaskSelection } from './azure/selection'
 import type { TaskPageComposerActionsModel } from './use-task-page-composer-actions'
 import { TaskPageSourceBar } from './SourceBar'
 import { AlertCircle } from 'lucide-react'
@@ -23,6 +25,7 @@ export function TaskPageListBands({
   notices?: React.ReactNode
 }): React.JSX.Element {
   const t = useTranslate()
+  const azureSelected = useContext(AzureTaskSelection)?.selected === true
   const { closeTaskPage, taskSourceAvailabilityNotice, taskSourceContextSummary } = model
   const { taskSource, taskSourceRepoContexts, accountBackedTaskSourceHostId } = model
   const showContext =
@@ -44,7 +47,7 @@ export function TaskPageListBands({
             {scope}
           </>
         }
-        meta={showContext ? taskSourceContextSummary.label : undefined}
+        meta={!azureSelected && showContext ? taskSourceContextSummary.label : undefined}
         metaTitle={taskSourceContextSummary.title}
         actions={
           actions ? (
@@ -61,7 +64,7 @@ export function TaskPageListBands({
           endProps={{ 'data-contextual-tour-target': 'tasks-search-presets' }}
         />
       ) : null}
-      {taskSourceAvailabilityNotice || notices ? (
+      {!azureSelected && (taskSourceAvailabilityNotice || notices) ? (
         <RailPageNotice>
           {taskSourceAvailabilityNotice ? (
             <div

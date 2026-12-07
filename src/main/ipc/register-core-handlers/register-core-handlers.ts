@@ -13,6 +13,7 @@ import { registerFilesystemWatcherHandlers } from '../filesystem/watchers/filesy
 import { registerGitHubHandlers } from '../source-control/github'
 import { registerLazyGitLabHandlers } from '../source-control/lazy-gitlab-handlers'
 import { registerLazyLinearHandlers } from '../linear/lazy-linear-handlers'
+import { registerAzureTasksHandlers } from '../azure-tasks'
 import { registerLazyJiraHandlers } from '../jira/lazy-jira-handlers'
 import { registerLazyCrashReportingHandlers } from '../crash-reporting/lazy-crash-reporting-handlers'
 import { registerStatsHandlers } from '../stats'
@@ -118,6 +119,7 @@ export async function registerCoreHandlers(
     registerLazySecondaryIpcHandlers(store, stats, runtime, keybindings)
     registerLazyLinearHandlers()
     registerLazyJiraHandlers(store, commitMessageAgentEnv)
+    registerAzureTasksHandlers()
     if (crashReports) {
       registerLazyCrashReportingHandlers(crashReports)
     }
