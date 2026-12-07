@@ -1,0 +1,64 @@
+name: Surface Pro 12 client
+on:
+  push:
+    branches: [ci/surface-pro12-rc4]
+    paths: [.github/workflows/surface-client.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  installer:
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      ORCA_WINDOWS_ARM64_BUILD: '1'
+      ORCA_RELEASE_JAVASCRIPT_BUILD_IDENTITY: dev
+      ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA: db10cbea7be78f7fe75f040ffbc970a81a1941fc
+      NODE_OPTIONS: --max-old-space-size=4096
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: db10cbea7be78f7fe75f040ffbc970a81a1941fc
+          persist-credentials: false
+      - uses: pnpm/setup@v2
+        with:
+          install: false
+      - uses: actions/setup-node@v6
+        id: node
+        with:
+          node-version-file: package.json
+          cache: pnpm
+      - run: node config/scripts/release/verify-fork-identity.mjs
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - shell: bash
+        run: |
+          if [ -d node_modules/bun ]; then pnpm rebuild bun; fi
+          pnpm run --if-present build:packages
+      - uses: ./.github/actions/prepare-native-runtime
+        with:
+          native-runtime: electron
+          node-version: ${{ steps.node.outputs.node-version }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-javascript
+          path: .build/release-javascript
+          run-id: 47938962266
+          github-token: ${{ github.token }}
+      - run: node config/scripts/release/javascript-artifacts/release-javascript-artifact.mjs restore
+      - run: pnpm run build:release:host
+      - run: pnpm exec electron-builder --config config/electron-builder.config.cjs --win --arm64 --publish never
+        env:
+          ORCA_REUSE_PREPARED_NATIVE_RUNTIME: '1'
+      - name: Load ARM64 ConPTY in packaged Electron
+        shell: pwsh
+        run: |
+          $env:ELECTRON_RUN_AS_NODE = '1'
+          $entry = (Resolve-Path 'dist/win-arm64-unpacked/resources/node_modules/node-pty/build/Release/conpty.node').Path
+          & './dist/win-arm64-unpacked/Orca.exe' -e "if(process.arch!=='arm64')process.exit(1);require(process.argv[1])" $entry | Out-Host
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: surface-pro12-rc4-arm64
+          path: dist/orca-windows-setup-arm64.exe
+          if-no-files-found: error
