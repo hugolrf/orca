@@ -1,69 +1,460 @@
-name: Fork Release
-
-on:
+---
+name: RC.4 macOS ARM64 qualification
+'on':
   workflow_dispatch:
     inputs:
-      kind:
-        description: Release kind
-        required: true
-        type: choice
-        default: rc
-        options:
-          - rc
-          - patch
-          - minor
-          - major
       ref:
-        description: Branch, tag, or SHA to release from
-        required: true
+        description: Git ref every lane checks out, e.g. the release tag
         type: string
-        default: main
-      dry_run:
-        description: Validate without publishing
-        required: true
+        default: db10cbea7be78f7fe75f040ffbc970a81a1941fc
+      build_template:
+        description: Upload each lane's release slot and merge them into the orcad-template artifact
         type: boolean
         default: true
-      version:
-        description: Exact version or empty for automatic
-        required: false
-        type: string
-        default: ''
-
+      reuse_windows_prebuild_cache:
+        description: Reuse the validated Windows node-pty prebuild cache on unsigned dev builds
+        type: boolean
+        default: false
+      standalone_bun:
+        description: Build standalone Bun zero-Node orcad slots instead of pinned Node
+        type: boolean
+        default: false
 permissions:
-  actions: write
   contents: read
-
-concurrency:
-  group: fork-release
-  cancel-in-progress: false
-
+  actions: read
+env:
+  ORCA_BACKGROUND_LAUNCH: '1'
 jobs:
-  identity:
-    runs-on: ubuntu-latest
+  terminal-rendering-golden:
+    name: golden e2e ${{ matrix.platform }}
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 30
+    env:
+      NODE_OPTIONS: "--max-old-space-size=4096"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: macos-26
+          platform: mac
     steps:
-      - uses: actions/checkout@v6
-        with:
-          ref: ${{ inputs.ref }}
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: package.json
-      - run: node config/scripts/release/verify-fork-identity.mjs
-
-  dispatch:
-    needs: identity
-    runs-on: ubuntu-latest
+    - name: Checkout
+      uses: actions/checkout@v6
+      with:
+        ref: db10cbea7be78f7fe75f040ffbc970a81a1941fc
+    - name: Restore golden test harness from the workflow ref
+      shell: bash
+      env:
+        WORKFLOW_SHA: db10cbea7be78f7fe75f040ffbc970a81a1941fc
+      run: |
+        git fetch --no-tags --depth=1 origin "$WORKFLOW_SHA"
+        git checkout "$WORKFLOW_SHA" -- \
+          tests/e2e/golden-journeys/golden-source-control-open-diff.spec.ts \
+          tests/e2e/golden-journeys/golden-worktree-create-switch.spec.ts \
+          tests/e2e/desktop/electron-fixtures/e2e-completed-onboarding-profile.ts
+    - name: Install native build tools
+      if: runner.os == 'Linux'
+      run: sudo apt-get update && sudo apt-get install -y build-essential python3 xvfb
+    - name: Setup pnpm
+      uses: pnpm/setup@v2
+      with:
+        install: false
+    - name: Setup Node.js
+      id: setup-node
+      uses: actions/setup-node@v6
+      with:
+        node-version-file: package.json
+        check-latest: true
+        cache: pnpm
+    - name: Use external node-gyp to avoid pnpm's bundled copy (Linux only)
+      if: runner.os == 'Linux'
+      run: |
+        npm install -g node-gyp@11.5.0
+        echo "npm_config_node_gyp=$(npm root -g)/node-gyp/bin/node-gyp.js" >> "$GITHUB_ENV"
+    - name: Install dependencies
+      uses: nick-fields/retry@v4
+      with:
+        timeout_minutes: 10
+        max_attempts: 3
+        retry_wait_seconds: 30
+        command: pnpm install --frozen-lockfile
+    - name: Build Electron app for platform golden
+      run: npx electron-vite build --mode e2e
+    - name: Run terminal rendering golden on Linux
+      if: runner.os == 'Linux'
+      run: |
+        xvfb-run --auto-servernum env SKIP_BUILD=1 ORCA_E2E_FORWARD_APP_LOGS=1 pnpm run --if-present test:e2e:workspace-session-golden
+        xvfb-run --auto-servernum env SKIP_BUILD=1 ORCA_E2E_FORWARD_APP_LOGS=1 pnpm run --if-present test:e2e:posix-profile-index-golden
+    - name: Run source-control golden on Linux
+      if: runner.os == 'Linux'
+      run: xvfb-run --auto-servernum env SKIP_BUILD=1 ORCA_E2E_FORWARD_APP_LOGS=1 pnpm run --if-present test:e2e:source-control-golden
+    - name: Run terminal rendering golden on macOS
+      if: runner.os == 'macOS'
+      run: |
+        env SKIP_BUILD=1 ORCA_E2E_FORWARD_APP_LOGS=1 pnpm run --if-present test:e2e:workspace-session-golden
+        env SKIP_BUILD=1 ORCA_E2E_FORWARD_APP_LOGS=1 pnpm run --if-present test:e2e:posix-profile-index-golden
+    - name: Run agent TUI golden on Linux
+      if: runner.os == 'Linux'
+      run: xvfb-run --auto-servernum env SKIP_BUILD=1 ORCA_E2E_FORWARD_APP_LOGS=1 pnpm run --if-present test:e2e:agent-tui-golden
+    - name: Run agent TUI golden on macOS
+      if: runner.os == 'macOS'
+      run: env SKIP_BUILD=1 ORCA_E2E_FORWARD_APP_LOGS=1 pnpm run --if-present test:e2e:agent-tui-golden
+    - name: Run source-control golden on macOS
+      if: runner.os == 'macOS'
+      run: env SKIP_BUILD=1 ORCA_E2E_FORWARD_APP_LOGS=1 pnpm run --if-present test:e2e:source-control-golden
+    - name: Upload Playwright traces
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: golden-e2e-${{ matrix.platform }}-playwright-traces
+        path: test-results/
+        retention-days: 7
+        if-no-files-found: ignore
+  skill-sharing-release-gate:
+    name: skill sharing release gate ${{ matrix.platform }}
+    runs-on: "${{ matrix.os }}"
+    continue-on-error: "${{ matrix.platform == 'windows' }}"
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - os: macos-26
+          platform: mac
     steps:
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_KIND: ${{ inputs.kind }}
-          RELEASE_REF: ${{ inputs.ref }}
-          RELEASE_DRY_RUN: ${{ inputs.dry_run }}
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: >-
-          gh workflow run release-cut.yml
-          --repo "$GITHUB_REPOSITORY"
-          --ref "$GITHUB_REF_NAME"
-          -f kind="$RELEASE_KIND"
-          -f ref="$RELEASE_REF"
-          -f dry_run="$RELEASE_DRY_RUN"
-          -f version="$RELEASE_VERSION"
+    - name: Checkout
+      uses: actions/checkout@v6
+      with:
+        ref: db10cbea7be78f7fe75f040ffbc970a81a1941fc
+    - uses: "./.github/actions/install-node-dependencies"
+      with:
+        native-runtime: node
+    - name: Install Electron package binary for tests
+      shell: bash
+      run: |
+        ELECTRON_INSTALL_SCRIPT=config/scripts/electron-installation/platform-layout/install-electron-package-binary.mjs
+        if [ ! -f "$ELECTRON_INSTALL_SCRIPT" ]; then
+          ELECTRON_INSTALL_SCRIPT=config/scripts/install-electron-package-binary.mjs
+        fi
+        node "$ELECTRON_INSTALL_SCRIPT"
+    - name: Run skill package, transaction, and compatibility suites
+      env:
+        ORCA_VITEST_ISOLATE_EVERY_FILE: '1'
+        ORCA_REAL_PROCESS_SKILL_TEST: '1'
+        ORCA_REAL_WINDOWS_SKILL_TEST: "${{ runner.os == 'Windows' && '1' || '0' }}"
+      run: pnpm test:skill-sharing:release --reporter=json --outputFile=skill-sharing-release-results.json
+    - name: Archive bounded skill-sharing results
+      if: always()
+      uses: actions/upload-artifact@v7
+      with:
+        name: skill-sharing-release-${{ matrix.platform }}
+        path: skill-sharing-release-results.json
+        retention-days: 14
+        if-no-files-found: error
+  persistence:
+    permissions:
+      contents: read
+      actions: read
+    concurrency:
+      group: node-server-persistence-${{ matrix.os }}-${{ github.event_name == 'push' && !inputs.build_template && inputs.ref == '' && github.ref || github.run_id }}
+      cancel-in-progress: "${{ github.event_name == 'push' && !inputs.build_template && inputs.ref == '' }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+        - macos-26
+    runs-on: "${{ matrix.os }}"
+    timeout-minutes: 30
+    env:
+      ORCA_BACKGROUND_LAUNCH: '1'
+      JOBS: "${{ (github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'max' || '' }}"
+    steps:
+    - name: Parallelize Windows checkout
+      if: "(github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && runner.os == 'Windows'"
+      shell: bash
+      run: |
+        git config --global checkout.workers 0
+        # These fresh native builds do not need MSBuild's incremental file tracking.
+        echo 'TrackFileAccess=false' >> "$GITHUB_ENV"
+    - uses: actions/checkout@v6
+      with:
+        ref: "${{ inputs.ref }}"
+        persist-credentials: false
+    - uses: "./.github/actions/install-node-dependencies"
+      id: dependencies
+      with:
+        native-runtime: "${{ runner.os == 'Windows' && 'node' || 'none' }}"
+        cache-pnpm-store: "${{ !inputs.build_template && runner.os != 'Windows' }}"
+        cache-pnpm-store-lookup-only: 'true'
+    - name: Find installed Bun
+      id: installed-bun
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        bun="$GITHUB_WORKSPACE/node_modules/.bin/bun"
+        if [ -x "$bun" ] && [ "$("$bun" --version)" = "$(cat config/.bun-version)" ]; then
+          echo "$GITHUB_WORKSPACE/node_modules/.bin" >> "$GITHUB_PATH"
+          echo 'found=true' >> "$GITHUB_OUTPUT"
+        fi
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      if: runner.os == 'Linux' && steps.installed-bun.outputs.found != 'true'
+      with:
+        bun-version-file: config/.bun-version
+        no-cache: true
+    - name: Restore cached Bun orcad for the cross-runtime tests
+      id: bun-orcad-cache
+      if: runner.os == 'Linux'
+      uses: actions/cache/restore@v5
+      continue-on-error: true
+      with:
+        path: "${{ runner.temp }}/bun-orcad"
+        key: bun-orcad-v1-${{ runner.os }}-${{ runner.arch }}-f4092c06d639ee13ad446261dcabc78b27a21fbc-${{ hashFiles('config/.bun-version') }}
+    - name: Build the last Bun orcad for the cross-runtime tests
+      id: bun-orcad
+      background: true
+      shell: bash
+      env:
+        BUN_ORCAD_COMMIT: f4092c06d639ee13ad446261dcabc78b27a21fbc
+        BUN_ORCAD_CACHE_HIT: "${{ steps.bun-orcad-cache.outputs.cache-hit }}"
+      run: |
+        if [ "$RUNNER_OS" != Linux ]; then exit 0; fi
+        if [ "$BUN_ORCAD_CACHE_HIT" = true ] && [ -f "$RUNNER_TEMP/bun-orcad/orcad.js" ]; then
+          echo "Using cached Bun orcad from $RUNNER_TEMP/bun-orcad"
+          echo "slot=$RUNNER_TEMP/bun-orcad" >> "$GITHUB_OUTPUT"
+          echo "executable=$(command -v bun)" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        rm -rf -- "$RUNNER_TEMP/bun-orcad"
+        git fetch --no-tags --depth=1 origin "$BUN_ORCAD_COMMIT"
+        git worktree add --detach "$RUNNER_TEMP/bun-orcad-source" "$BUN_ORCAD_COMMIT"
+        pnpm --dir "$RUNNER_TEMP/bun-orcad-source" install --frozen-lockfile --ignore-scripts
+        node "$RUNNER_TEMP/bun-orcad-source/config/scripts/build-orcad-bun.mjs" --out-dir "$RUNNER_TEMP/bun-orcad"
+        echo "slot=$RUNNER_TEMP/bun-orcad" >> "$GITHUB_OUTPUT"
+        echo "executable=$(command -v bun)" >> "$GITHUB_OUTPUT"
+    - uses: "./.github/actions/prepare-orcad-prebuilds"
+      id: orcad-prebuild
+      with:
+        resolve-windows-cache: ${{ inputs.reuse_windows_prebuild_cache || (!inputs.build_template && inputs.ref == '' && (github.event_name == 'pull_request' || (github.ref == 'refs/heads/main' && contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name)))) }}
+        restore-windows-cache: "${{ inputs.reuse_windows_prebuild_cache || github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}"
+    - uses: "./.github/actions/prepare-windows-cli-launcher"
+      if: runner.os == 'Windows'
+      with:
+        arches: "${{ (inputs.build_template && matrix.os == 'windows-2022') && 'x64 arm64' || (runner.arch == 'ARM64' && 'arm64' || 'x64') }}"
+    - name: Wait for mobile web bundle
+      if: needs.changes.outputs.qualification != 'false'
+      uses: actions/github-script@v8
+      with:
+        retries: 3
+        retry-exempt-status-codes: 400401403404422429
+        script: |
+          const deadline = Date.now() + 15 * 60_000
+          const pollIntervalMs = 10_000
+          const maxTransientRetries = 5
+          let consecutiveErrors = 0
+          const isTransientError = (error) => {
+            const status = error?.status ?? error?.response?.status
+            if (typeof status === 'number') {
+              if (status >= 500 || status === 408 || status === 429) return true
+              if (status === 403) {
+                const headers = error?.response?.headers ?? {}
+                return (headers['retry-after'] != null && headers['retry-after'] !== '') ||
+                  String(headers['x-ratelimit-remaining']) === '0' ||
+                  /rate limit/i.test(String(error?.message ?? ''))
+              }
+              return false
+            }
+            const code = error?.code ?? error?.cause?.code
+            return (typeof code === 'string' && /^(ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|EPIPE|EHOSTUNREACH|ENETUNREACH|UND_ERR_)/.test(code)) ||
+              error?.name === 'AbortError' ||
+              /fetch failed|network|socket|timeout|econnreset/i.test(String(error?.message ?? ''))
+          }
+          const getRetryDelayMs = (error, fallbackMs) => {
+            const headers = error?.response?.headers ?? {}
+            const retryAfterSec = Number(headers['retry-after'])
+            let delayMs = fallbackMs
+            if (Number.isFinite(retryAfterSec) && retryAfterSec > 0) {
+              delayMs = Math.max(fallbackMs, Math.min(retryAfterSec * 1000, 60_000))
+            } else if (String(headers['x-ratelimit-remaining']) === '0') {
+              const resetMs = Number(headers['x-ratelimit-reset']) * 1000 - Date.now() + 1000
+              if (Number.isFinite(resetMs) && resetMs > fallbackMs) {
+                delayMs = Math.min(resetMs, 60_000)
+              }
+            }
+            return delayMs
+          }
+          while (Date.now() < deadline) {
+            let jobs
+            try {
+              const artifacts = await github.paginate(github.rest.actions.listWorkflowRunArtifacts, {
+                ...context.repo, run_id: context.runId, per_page: 100
+              })
+              if (artifacts.some(a => a.name === 'orcad-mobile-web-bundle' && !a.expired)) return
+              jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+                ...context.repo, run_id: context.runId, filter: 'latest', per_page: 100
+              })
+              consecutiveErrors = 0
+            } catch (error) {
+              const remainingMs = deadline - Date.now()
+              if (!isTransientError(error) || ++consecutiveErrors > maxTransientRetries || remainingMs <= 0) throw error
+              const delayMs = Math.min(getRetryDelayMs(error, pollIntervalMs), remainingMs)
+              core.warning(`Transient GitHub API error while polling mobile_web_bundle (retry ${consecutiveErrors}/${maxTransientRetries}, status=${error?.status ?? error?.response?.status ?? error?.code ?? error?.cause?.code ?? 'network'}): ${error?.message ?? error}; retrying in ${Math.ceil(delayMs / 1000)}s`)
+              await new Promise(resolve => setTimeout(resolve, delayMs))
+              continue
+            }
+            const producer = jobs.find(j => j.name === 'mobile_web_bundle' || j.name.endsWith(' / mobile_web_bundle'))
+            if (producer && producer.status === 'completed' && producer.conclusion !== 'success') {
+              throw new Error(`mobile_web_bundle failed (${producer.conclusion})`)
+            }
+            await new Promise(resolve => setTimeout(resolve, pollIntervalMs))
+          }
+          throw new Error('Timed out waiting for orcad-mobile-web-bundle artifact.')
+    - uses: actions/download-artifact@v8
+      id: mobile-web-artifact
+      if: needs.changes.outputs.qualification != 'false'
+      continue-on-error: true
+      with:
+        name: orcad-mobile-web-bundle
+        path: out/mobile-web
+    - name: Retry mobile web artifact download
+      if: steps.mobile-web-artifact.outcome == 'failure'
+      uses: actions/download-artifact@v8
+      with:
+        name: orcad-mobile-web-bundle
+        path: out/mobile-web
+    - name: Write placeholder mobile web bundle for non-qualification tests
+      if: needs.changes.outputs.qualification == 'false' && !inputs.build_template
+      run: node config/scripts/build/mobile-web-app/write-placeholder-mobile-web-bundle.mjs
+    - run: pnpm build:orcad
+      env:
+        ORCA_REUSE_PREPARED_WINDOWS_SECURITY: "${{ runner.os == 'Windows' && steps.dependencies.outcome == 'success' }}"
+    - wait: bun-orcad
+    - run: pnpm test:node-server --artifact ${{ runner.os == 'Linux' && '--cross-runtime' || '' }}
+      env:
+        ORCA_BUN_ORCAD_SLOT: "${{ steps.bun-orcad.outputs.slot }}"
+        BUN_EXECUTABLE: "${{ steps.bun-orcad.outputs.executable }}"
+    - name: Save cached Bun orcad for the cross-runtime tests
+      if: success() && runner.os == 'Linux' && steps.bun-orcad-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        path: "${{ runner.temp }}/bun-orcad"
+        key: bun-orcad-v1-${{ runner.os }}-${{ runner.arch }}-f4092c06d639ee13ad446261dcabc78b27a21fbc-${{ hashFiles('config/.bun-version') }}
+    - name: Build the host-target desktop server template
+      if: runner.os == 'Linux' && (needs.changes.outputs.qualification != 'false' || inputs.build_template)
+      run: node "$(if [ -f config/scripts/orcad-distribution/template/build-orcad-template.mjs ]; then printf %s config/scripts/orcad-distribution/template/build-orcad-template.mjs; else printf %s config/scripts/build-orcad-template.mjs; fi)" --targets linux-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}-glibc
+    - name: Build the Windows process-table addons for the desktop template
+      if: inputs.build_template && matrix.os == 'windows-2022'
+      shell: bash
+      run: |
+        node "$(if [ -f config/scripts/native-build/windows/build-windows-process-tree-addon.mjs ]; then printf %s config/scripts/native-build/windows/build-windows-process-tree-addon.mjs; else printf %s config/scripts/build-windows-process-tree-addon.mjs; fi)" --arch=x64
+        node "$(if [ -f config/scripts/native-build/windows/build-windows-process-tree-addon.mjs ]; then printf %s config/scripts/native-build/windows/build-windows-process-tree-addon.mjs; else printf %s config/scripts/build-windows-process-tree-addon.mjs; fi)" --arch=arm64
+        node -e "
+        const { assertWindowsProcessTreeCreationTime } = require(require('node:fs').existsSync('./config/scripts/native-build/windows/windows-process-tree-creation-time.cjs') ? './config/scripts/native-build/windows/windows-process-tree-creation-time.cjs' : './config/scripts/windows-process-tree-creation-time.cjs')
+        const addon = require('./.build/windows-process-tree/x64/windows-process-tree.node')
+        assertWindowsProcessTreeCreationTime({ module: addon })
+        const own = addon.getProcessCreationTime(process.pid)
+        const started = Date.now() - process.uptime() * 1000
+        if (typeof own !== 'number' || Math.abs(own - started) > 5000) throw new Error('creation time ' + own + ' vs ' + started)
+        if (addon.getProcessCreationTime(0x7ffffff0) !== undefined) throw new Error('a missing PID must read undefined')
+        console.log('creation time ok:', own)
+        "
+    - name: Keep the Windows process-table addons for the desktop template
+      if: inputs.build_template && matrix.os == 'windows-2022'
+      uses: actions/upload-artifact@v7
+      with:
+        name: orcad-windows-process-tree
+        path: ".build/windows-process-tree/"
+        include-hidden-files: true
+        if-no-files-found: error
+        retention-days: 7
+        overwrite: true
+    - name: Keep the Windows CLI launchers for the desktop template
+      if: inputs.build_template && matrix.os == 'windows-2022'
+      uses: actions/upload-artifact@v7
+      with:
+        name: orcad-windows-cli-launcher
+        path: ".build/windows-cli-launcher/"
+        if-no-files-found: error
+        retention-days: 7
+        overwrite: true
+    - name: Build the Windows security addons for the desktop template
+      if: inputs.build_template && matrix.os == 'windows-2022' && hashFiles('config/scripts/native-build/windows/build-windows-security-addon.mjs', 'config/scripts/build-windows-security-addon.mjs') != ''
+      shell: bash
+      run: |
+        node "$(if [ -f config/scripts/native-build/windows/build-windows-security-addon.mjs ]; then printf %s config/scripts/native-build/windows/build-windows-security-addon.mjs; else printf %s config/scripts/build-windows-security-addon.mjs; fi)" --arch=x64
+        node "$(if [ -f config/scripts/native-build/windows/build-windows-security-addon.mjs ]; then printf %s config/scripts/native-build/windows/build-windows-security-addon.mjs; else printf %s config/scripts/build-windows-security-addon.mjs; fi)" --arch=arm64
+        node -e "require('./.build/windows-security/x64/windows-security.node').currentUserSid()"
+    - name: Keep the Windows security addons for the desktop template
+      if: inputs.build_template && matrix.os == 'windows-2022' && hashFiles('config/scripts/native-build/windows/build-windows-security-addon.mjs', 'config/scripts/build-windows-security-addon.mjs') != ''
+      uses: actions/upload-artifact@v7
+      with:
+        name: orcad-windows-security
+        path: ".build/windows-security/*/windows-security.node"
+        if-no-files-found: error
+        retention-days: 7
+        overwrite: true
+    - name: Build Rust helpers for standalone Bun desktop template
+      if: inputs.build_template && inputs.standalone_bun && runner.os != 'Linux'
+      shell: bash
+      run: |
+        if ! command -v cargo >/dev/null 2>&1; then
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          export PATH="$HOME/.cargo/bin:$PATH"
+        fi
+        node config/scripts/native-build/build-orca-terminal-host.mjs
+        node config/scripts/native-build/build-orca-sidecar.mjs
+        target="$(node -p "\`\${process.platform}-\${process.arch}\`")"
+        exe="$(node -p "process.platform === 'win32' ? '.exe' : ''")"
+        mkdir -p "out/orcad-rust-bins/$target"
+        cp "native/orca-terminal-host/.build/$target/orca-terminal-host$exe" "out/orcad-rust-bins/$target/"
+        cp "native/orca-sidecar/.build/$target/orca-sidecar$exe" "out/orcad-rust-bins/$target/"
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      if: inputs.build_template && inputs.standalone_bun && (runner.os == 'macOS' || matrix.os == 'windows-2022')
+      with:
+        bun-version-file: config/.bun-version
+        no-cache: true
+    - name: Smoke compiled standalone Bun orcad on native host
+      if: inputs.build_template && inputs.standalone_bun && (runner.os == 'macOS' || matrix.os == 'windows-2022')
+      shell: bash
+      env:
+        ORCAD_RUST_BIN_DIR: out/orcad-rust-bins
+      run: |
+        node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON config/scripts/orcad-distribution/server-bundle/build-orcad-bun.mjs --smoke --out-dir out/orcad-bun-smoke
+        rm -rf out/orcad-bun-smoke
+    - name: Upload Rust helpers for standalone Bun desktop template
+      if: inputs.build_template && inputs.standalone_bun && runner.os != 'Linux'
+      uses: actions/upload-artifact@v7
+      with:
+        name: orcad-rust-bins-${{ matrix.os }}
+        path: out/orcad-rust-bins/
+        if-no-files-found: error
+        retention-days: 7
+        overwrite: true
+    - uses: actions/setup-node@v6
+      if: runner.arch == 'X64'
+      with:
+        node-version: '18'
+    - name: Verify Node 18 loads and hands off to the pinned Node
+      if: runner.arch == 'X64'
+      shell: bash
+      run: |
+        node out/orcad/orcad.js --orcad-smoke-load-check
+        node out/orcad/orcad.js --orcad-profile-state-preflight 00000000-0000-4000-8000-000000000018 | tee "$RUNNER_TEMP/preflight.json"
+        node -e "const r=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8'));if(r.runtime!=='node'||!/^24\./.test(r.runtimeVersion))process.exit(1)" "$RUNNER_TEMP/preflight.json"
+    - name: Save the freshly qualified Windows server prebuild
+      if: success() && runner.os == 'Windows' && (runner.arch == 'X64' || runner.arch == 'ARM64') && (!inputs.build_template && inputs.ref == '' && github.ref == 'refs/heads/main' && contains(fromJSON('["push","schedule","workflow_dispatch"]'), github.event_name)) && steps.orcad-prebuild.outputs.cache-identity-outcome == 'success' && steps.orcad-prebuild.outputs.cache-key != ''
+      continue-on-error: true
+      uses: actions/cache/save@v5
+      with:
+        path: "${{ steps.orcad-prebuild.outputs.cache-path }}"
+        key: "${{ steps.orcad-prebuild.outputs.cache-key }}"
+    - name: Keep this runner's qualified slot for the desktop template
+      if: inputs.build_template && runner.os != 'Linux'
+      uses: actions/upload-artifact@v7
+      with:
+        name: orcad-prebuild-${{ matrix.os }}
+        path: out/orcad-prebuilds/
+        if-no-files-found: error
+        retention-days: 7
+        overwrite: true
