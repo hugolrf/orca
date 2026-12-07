@@ -1537,6 +1537,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
           DISABLE_TELEMETRY: ${{ github.repository == 'hugolrf/orca' }}
           ORCA_BUILD_IDENTITY: ${{ steps.tag-classify.outputs.identity }}
+          ORCA_RELEASE_JAVASCRIPT_BUILD_IDENTITY: ${{ github.repository == 'hugolrf/orca' && 'dev' || '' }}
           SHARED_JAVASCRIPT: ${{ needs.release-javascript.outputs.supported }}
           ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA: ${{ needs.release-javascript.outputs.source_sha }}
           ORCA_DIAGNOSTICS_TOKEN_URL: https://orca.dev/diagnostics/token
