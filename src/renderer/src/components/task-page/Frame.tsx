@@ -6,7 +6,8 @@ import type { TaskPageComposerActionsModel } from './use-task-page-composer-acti
 import { TaskPageListChrome } from './ListChrome'
 import { TaskPageContent } from './Content'
 import { RailPage, RailPageBody } from '@/components/rail-page/RailPage'
-import { getEnvironmentIdFromRuntimeContextKey } from '@/runtime/hosts/observations/provider-runtime-context'
+import { getTaskSourceHostTargets } from './task-source-host-targets'
+import { AZURE_TASKS_RUNTIME_CAPABILITY } from '../../../../shared/work-items/task-source-runtime-capabilities'
 export function TaskPageFrame({
   model
 }: {
@@ -17,18 +18,16 @@ export function TaskPageFrame({
     () => ({ selected: azureSelected, select: setAzureSelected }),
     [azureSelected]
   )
-  const azureTarget = useMemo(() => {
-    const environmentId = getEnvironmentIdFromRuntimeContextKey(model.providerRuntimeContextKey)
-    return environmentId
-      ? ({ kind: 'environment', environmentId } as const)
-      : ({ kind: 'local' } as const)
-  }, [model.providerRuntimeContextKey])
+  const azureHosts = useMemo(
+    () => getTaskSourceHostTargets(model.hostRegistryById, AZURE_TASKS_RUNTIME_CAPABILITY),
+    [model.hostRegistryById]
+  )
   return (
     <AzureTaskSelection.Provider value={selection}>
       <RailPage>
         {azureSelected ? <TaskPageListBands model={model} /> : <TaskPageListChrome model={model} />}
         <RailPageBody>
-          {azureSelected ? <AzureTasks target={azureTarget} /> : <TaskPageContent model={model} />}
+          {azureSelected ? <AzureTasks hosts={azureHosts} /> : <TaskPageContent model={model} />}
         </RailPageBody>
       </RailPage>
     </AzureTaskSelection.Provider>

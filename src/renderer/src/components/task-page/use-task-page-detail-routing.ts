@@ -15,6 +15,7 @@ import {
   findTaskPageJiraIssue,
   pickNewerJiraIssue
 } from '@/components/task-page/jira/listing/task-page-jira-cache-selectors'
+import { getJiraIssueSourceContext } from './jira/listing/task-page-jira-multi-source'
 export function useTaskPageDetailRouting(model: TaskPageGitHubIssueDraftModel) {
   const {
     pageData,
@@ -238,7 +239,7 @@ export function useTaskPageDetailRouting(model: TaskPageGitHubIssueDraftModel) {
     ) {
       return pageData.openJiraSourceContext
     }
-    return jiraTaskSourceContext
+    return getJiraIssueSourceContext(selectedJiraIssue) ?? jiraTaskSourceContext
   }, [
     jiraTaskSourceContext,
     pageData.openJiraIssue,
@@ -251,7 +252,7 @@ export function useTaskPageDetailRouting(model: TaskPageGitHubIssueDraftModel) {
         {
           taskSource: 'jira',
           openJiraIssue: issue,
-          openJiraSourceContext: jiraTaskSourceContext
+          openJiraSourceContext: getJiraIssueSourceContext(issue) ?? jiraTaskSourceContext
         },
         {
           recordTasksInteraction: false

@@ -132,13 +132,16 @@ export function useTaskPageRepoSelection(model: TaskPageStoreBindingsModel) {
       restoreAvailableDefaultTaskProvider(
         preferredVisibleTaskProviders,
         {
-          gitlabInstalled: preflightStatusCurrent && preflightStatus?.glab?.installed === true,
+          gitlabInstalled:
+            eligibleRepos.length > 0 ||
+            (preflightStatusCurrent && preflightStatus?.glab?.installed === true),
           linearConnected: linearConnected === true
         },
         defaultTaskSource
       ),
     [
       defaultTaskSource,
+      eligibleRepos.length,
       linearConnected,
       preferredVisibleTaskProviders,
       preflightStatusCurrent,
