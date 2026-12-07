@@ -28602,11 +28602,11 @@
       "name": "Azure DevOps",
       "connectionsError": "Could not load Azure connections.",
       "loading": "Loading Azure work items…",
-      "noConnections": "No Azure connections are configured on this host.",
+      "noConnections": "No Azure connections are configured on a connected host.",
       "connection": "Azure connection",
-      "access": "This Azure connection does not have access to the project.",
-      "unconfigured": "This Azure connection does not have a credential configured.",
-      "unavailable": "Could not load work items for this Azure connection.",
+      "allConnections": "All hosts",
+      "partialHosts": "Some connected hosts could not be reached.",
+      "unavailable": "Could not load work items from the connected Azure hosts.",
       "retry": "Retry",
       "empty": "No Azure work items found."
     }

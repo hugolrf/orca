@@ -21,7 +21,10 @@ import { readLinkedJiraIssues } from './task-page-jira-linked-issues'
 import { ipcOrRuntimeTargetForHostId } from '@/runtime/rpc/targets/runtime-client-target'
 import { searchJiraPreset } from '../../../../../../shared/jira/jira-preset-jql'
 import { restrictJiraQueryToProject } from '../../../../../../shared/jira/jira-project-reference'
+import { mergeJiraSourceResults, stampJiraIssues } from './task-page-jira-multi-source'
+import { useTaskPageJiraSelectionValidity } from './use-task-page-jira-selection-validity'
 export function useTaskPageJiraListEffects(model: TaskPageLinearCollectionEffectsModel) {
+  useTaskPageJiraSelectionValidity(model)
   const {
     accountBackedTaskSourceHostId,
     jiraHasWorkspace,
@@ -30,17 +33,13 @@ export function useTaskPageJiraListEffects(model: TaskPageLinearCollectionEffect
     setTaskResumeState,
     searchJiraIssues,
     listJiraIssues,
-    jiraConnected,
     selectedJiraSiteId,
     taskSource,
     jiraTaskSourceContext,
+    jiraTaskSourceContexts,
     jiraTaskSourceScopeKey,
     jiraSearchPersistReadyRef,
     taskResumeApplied,
-    selectedJiraIssueKey,
-    setSelectedJiraIssueKey,
-    selectedJiraIssueFallback,
-    setSelectedJiraIssueFallback,
     setJiraIssues,
     setJiraLoading,
     setJiraError,
@@ -60,8 +59,7 @@ export function useTaskPageJiraListEffects(model: TaskPageLinearCollectionEffect
     jiraQuickFiltersLoading,
     jiraFavouriteFilter,
     setJiraStatusCatalog,
-    setJiraProjectStatusOrder,
-    displayedJiraIssues
+    setJiraProjectStatusOrder
   } = model
   const statusOrderOwner = useMemo(
     () =>
@@ -93,7 +91,7 @@ export function useTaskPageJiraListEffects(model: TaskPageLinearCollectionEffect
     if (taskSource !== 'jira') {
       return
     }
-    if (!jiraConnected || jiraSavedFiltersLoading || jiraQuickFiltersLoading) {
+    if (jiraTaskSourceContexts.length === 0 || jiraSavedFiltersLoading || jiraQuickFiltersLoading) {
       return
     }
     const force = previousJiraRefreshNonceRef.current !== jiraRefreshNonce
@@ -107,10 +105,13 @@ export function useTaskPageJiraListEffects(model: TaskPageLinearCollectionEffect
     const trimmed = jiraRemoteSearch.trim()
     const savedFilter = jiraSavedFilters.find((filter) => filter.id === jiraActiveSavedFilterId)
     const exactSavedJql = savedFilter?.jql === trimmed
-    const searchWithinLimit = async (query: string) => {
+    const searchWithinLimit = async (
+      query: string,
+      sourceContext: typeof jiraTaskSourceContext
+    ) => {
       if (
         favourite &&
-        (!jiraTaskSourceContext ||
+        (!sourceContext ||
           selectedJiraSiteId !== favourite.siteId ||
           (jiraProjectFilter && jiraProjectFilter.siteId !== favourite.siteId))
       ) {
@@ -126,7 +127,7 @@ export function useTaskPageJiraListEffects(model: TaskPageLinearCollectionEffect
         throw new Error('Query exceeds the request limit.')
       }
       return searchJiraIssues(query, JIRA_ITEM_LIMIT, {
-        sourceContext: jiraTaskSourceContext,
+        sourceContext,
         ...(favourite
           ? { siteId: favourite.siteId }
           : jiraProjectFilter
@@ -135,47 +136,77 @@ export function useTaskPageJiraListEffects(model: TaskPageLinearCollectionEffect
         force
       })
     }
-    const request = jiraHasWorkspace
-      ? readLinkedJiraIssues(linkedJiraIssueRefs, searchJiraIssues, jiraTaskSourceContext, force)
-      : trimmed.length > 0
-        ? searchJiraIssuesByInput(
-            trimmed,
-            async (jql) => {
-              const sprintJql = jiraCurrentSprint ? withCurrentSprintClause(jql) : jql
-              const query = jiraProjectFilter
-                ? restrictJiraQueryToProject(sprintJql, jiraProjectFilter)
-                : sprintJql
-              return searchWithinLimit(query)
-            },
-            favourite || exactSavedJql ? 'jql' : 'input'
-          ).then((result) => ({ ...result, error: null }))
-        : jiraProjectFilter
-          ? // Why: site authType is optional from older runtimes, so this path can't tell Server from
-            // Cloud and retries on any statusCategory rejection; harmless since Cloud never rejects it.
-            searchJiraPreset(
-              activeJiraPreset,
-              { statuses: selectedJiraStatuses, currentSprint: jiraCurrentSprint },
-              (jql) => searchWithinLimit(restrictJiraQueryToProject(jql, jiraProjectFilter))
-            ).then((issues) => ({ issues, jqlRejection: null, error: null }))
-          : listJiraIssues(activeJiraPreset, JIRA_ITEM_LIMIT, {
-              sourceContext: jiraTaskSourceContext,
-              force,
-              ...(selectedJiraStatuses.length || jiraCurrentSprint
-                ? {
-                    filters: {
-                      ...(selectedJiraStatuses.length ? { statuses: selectedJiraStatuses } : {}),
-                      ...(jiraCurrentSprint ? { currentSprint: true } : {})
+    const sourceContexts =
+      jiraHasWorkspace || favourite || jiraProjectFilter
+        ? jiraTaskSourceContext
+          ? [jiraTaskSourceContext]
+          : []
+        : jiraTaskSourceContexts
+    const requestForSource = (sourceContext: (typeof sourceContexts)[number]) =>
+      (jiraHasWorkspace
+        ? readLinkedJiraIssues(linkedJiraIssueRefs, searchJiraIssues, sourceContext, force)
+        : trimmed.length > 0
+          ? searchJiraIssuesByInput(
+              trimmed,
+              async (jql) => {
+                const sprintJql = jiraCurrentSprint ? withCurrentSprintClause(jql) : jql
+                const query = jiraProjectFilter
+                  ? restrictJiraQueryToProject(sprintJql, jiraProjectFilter)
+                  : sprintJql
+                return searchWithinLimit(query, sourceContext)
+              },
+              favourite || exactSavedJql ? 'jql' : 'input'
+            ).then((result) => ({ ...result, error: null }))
+          : jiraProjectFilter
+            ? searchJiraPreset(
+                activeJiraPreset,
+                { statuses: selectedJiraStatuses, currentSprint: jiraCurrentSprint },
+                (jql) =>
+                  searchWithinLimit(
+                    restrictJiraQueryToProject(jql, jiraProjectFilter),
+                    sourceContext
+                  )
+              ).then((issues) => ({ issues, jqlRejection: null, error: null }))
+            : listJiraIssues(activeJiraPreset, JIRA_ITEM_LIMIT, {
+                sourceContext,
+                force,
+                ...(selectedJiraStatuses.length || jiraCurrentSprint
+                  ? {
+                      filters: {
+                        ...(selectedJiraStatuses.length ? { statuses: selectedJiraStatuses } : {}),
+                        ...(jiraCurrentSprint ? { currentSprint: true } : {})
+                      }
                     }
-                  }
-                : {})
-            }).then((issues) => ({ issues, jqlRejection: null, error: null }))
-    void request
-      .then((result) => {
-        const { issues, jqlRejection } = result
+                  : {})
+              }).then((issues) => ({ issues, jqlRejection: null, error: null }))
+      ).then((result) => ({
+        ...result,
+        issues: stampJiraIssues(result.issues, sourceContext)
+      }))
+    void Promise.allSettled(sourceContexts.map(requestForSource))
+      .then((settled) => {
+        const merged = mergeJiraSourceResults(
+          settled.map((result) =>
+            result.status === 'fulfilled'
+              ? { status: 'fulfilled', value: result.value.issues }
+              : result
+          )
+        )
+        if (merged.error) {
+          throw merged.error
+        }
+        const issues = merged.issues
+        const firstResult = settled.find(
+          (
+            result
+          ): result is PromiseFulfilledResult<Awaited<ReturnType<typeof requestForSource>>> =>
+            result.status === 'fulfilled'
+        )
+        const jqlRejection = firstResult?.value.jqlRejection ?? null
         if (cancelled) {
           return
         }
-        setJiraError(result.error)
+        setJiraError(firstResult?.value.error ?? null)
         if (!jiraHasWorkspace && !trimmed && selectedJiraStatuses.length === 0) {
           setJiraStatusCatalog({
             scopeKey: getJiraStatusCatalogScopeKey(
@@ -236,7 +267,6 @@ export function useTaskPageJiraListEffects(model: TaskPageLinearCollectionEffect
     // eslint-disable-next-line react-hooks/exhaustive-deps -- linkedJiraIssueRefsSignature stands in for the refs array, which re-derives on unrelated workspace churn; store actions and setters are stable.
   }, [
     taskSource,
-    jiraConnected,
     selectedJiraSiteId,
     jiraRemoteSearch,
     activeJiraPreset,
@@ -253,42 +283,11 @@ export function useTaskPageJiraListEffects(model: TaskPageLinearCollectionEffect
     favourite,
     taskResumeApplied,
     jiraTaskSourceContext,
+    jiraTaskSourceContexts,
     jiraTaskSourceScopeKey,
     statusOrderOwner,
     statusOrderRuntimeScopeKey
   ])
-  useEffect(() => {
-    if (!taskResumeApplied || taskSource !== 'jira') {
-      return
-    }
-    if (!jiraConnected || displayedJiraIssues.length === 0) {
-      if (selectedJiraIssueKey !== null) {
-        setSelectedJiraIssueKey(null)
-      }
-      if (selectedJiraIssueFallback !== null) {
-        setSelectedJiraIssueFallback(null)
-      }
-      return
-    }
-    if (
-      selectedJiraIssueKey &&
-      !displayedJiraIssues.some((issue) => issue.key === selectedJiraIssueKey)
-    ) {
-      setSelectedJiraIssueKey(null)
-      setSelectedJiraIssueFallback(null)
-    }
-  }, [
-    displayedJiraIssues,
-    jiraConnected,
-    selectedJiraIssueFallback,
-    selectedJiraIssueKey,
-    taskResumeApplied,
-    taskSource,
-    setSelectedJiraIssueFallback,
-    setSelectedJiraIssueKey
-  ])
-
-  // Linear string IDs need the provider-generic numeric placeholder 0.
   return model
 }
 export type TaskPageJiraListEffectsModel = ReturnType<typeof useTaskPageJiraListEffects>

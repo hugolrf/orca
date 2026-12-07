@@ -4,6 +4,7 @@ import {
   type TaskSourceContext
 } from '../../../../../../shared/work-items/task-source-context'
 import type { JiraIssue } from '../../../../../../shared/jira/jira-types'
+import { getJiraIssueSourceContext, stampJiraIssues } from './task-page-jira-multi-source'
 
 type JiraIssueCache = Record<string, CacheEntry<JiraIssue>>
 type JiraSearchCache = Record<string, CacheEntry<JiraIssue[]>>
@@ -102,14 +103,16 @@ export function resolveTaskPageJiraIssues(
   options: Pick<TaskPageJiraIssueLookupOptions, 'sourceContext'> = {}
 ): JiraIssue[] {
   return issues.map((issue) => {
+    const sourceContext = getJiraIssueSourceContext(issue) ?? options.sourceContext
     const cached = findTaskPageJiraIssue(jiraIssueCache, jiraSearchCache, issue.key, {
-      ...options,
+      sourceContext,
       siteId: issue.siteId
     })
     if (!cached) {
       return issue
     }
-    return pickNewerJiraIssue(issue, cached)
+    const resolved = pickNewerJiraIssue(issue, cached)
+    return sourceContext ? stampJiraIssues([resolved], sourceContext)[0] : resolved
   })
 }
 

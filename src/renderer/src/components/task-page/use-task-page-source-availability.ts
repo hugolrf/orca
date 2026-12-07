@@ -18,6 +18,8 @@ import {
   getTaskSourceCacheScope
 } from '../../../../shared/work-items/task-source-context'
 import { useTaskPageSourceSummary } from './use-task-page-source-summary'
+import { getTaskSourceHostTargets } from './task-source-host-targets'
+import { TASK_SOURCE_CONTEXT_RUNTIME_CAPABILITY } from '../../../../shared/work-items/task-source-runtime-capabilities'
 export type TaskPageSourceAvailabilityPreludeModel = ReturnType<
   typeof useTaskPageSourceAvailabilityPrelude
 >
@@ -167,6 +169,40 @@ export function useTaskPageSourceAvailabilityPrelude(model: TaskPageRuntimeHosts
       selectedJiraSiteId
     ]
   )
+  const jiraTaskSourceContexts = useMemo(
+    () =>
+      getTaskSourceHostTargets(hostRegistryById, TASK_SOURCE_CONTEXT_RUNTIME_CAPABILITY)
+        .map(({ hostId, label }) =>
+          normalizeTaskSourceContext({
+            provider: 'jira',
+            projectId: fallbackTaskSourceProjectId,
+            hostId,
+            providerIdentity:
+              hostId === accountBackedTaskSourceHostId
+                ? {
+                    provider: 'jira',
+                    siteId:
+                      selectedJiraSiteId && selectedJiraSiteId !== 'all'
+                        ? selectedJiraSiteId
+                        : null,
+                    siteUrl: selectedJiraSite?.siteUrl ?? null
+                  }
+                : { provider: 'jira', siteId: null, siteUrl: null },
+            accountLabel:
+              hostId === accountBackedTaskSourceHostId
+                ? getJiraAccountLabel(selectedJiraSite)
+                : label
+          })
+        )
+        .filter((context): context is TaskSourceContext => context !== null),
+    [
+      accountBackedTaskSourceHostId,
+      fallbackTaskSourceProjectId,
+      hostRegistryById,
+      selectedJiraSite,
+      selectedJiraSiteId
+    ]
+  )
   const jiraTaskSourceScopeKey = jiraTaskSourceContext
     ? getTaskSourceCacheScope(jiraTaskSourceContext)
     : providerRuntimeContextKey
@@ -188,6 +224,7 @@ export function useTaskPageSourceAvailabilityPrelude(model: TaskPageRuntimeHosts
     fallbackTaskSourceProjectId,
     linearTaskSourceContext,
     jiraTaskSourceContext,
+    jiraTaskSourceContexts,
     jiraTaskSourceScopeKey,
     accountBackedTaskSourceHostAvailability
   })

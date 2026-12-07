@@ -10,7 +10,6 @@ import {
   currentJiraMutationGeneration,
   evictStaleJiraCacheEntries,
   getJiraReadScope,
-  getSelectedJiraSiteId,
   inflightListRequests,
   inflightSearchRequests,
   isFreshJiraCacheEntry,
@@ -21,6 +20,7 @@ import {
   type InflightJiraReadRequest,
   type JiraReadScope
 } from './jira-read-coordination'
+import { getJiraReadSiteId } from './jira-read-site-selection'
 
 type JiraCollectionReadActions = Pick<JiraSlice, 'searchJiraIssues' | 'listJiraIssues'>
 
@@ -68,8 +68,7 @@ export function createJiraCollectionReadActions(
   return {
     searchJiraIssues: async (jql, limit = 30, options) => {
       const scope = getJiraReadScope(get().settings, options?.sourceContext)
-      const siteId =
-        options && 'siteId' in options ? options.siteId : getSelectedJiraSiteId(get().jiraStatus)
+      const siteId = getJiraReadSiteId(get().jiraStatus, options)
       const cacheKey = scopedJiraCacheKey(scope, `${siteId ?? 'default'}::${jql}::${limit}`)
       const cached = get().jiraSearchCache[cacheKey]
       if (!options?.force && isFreshJiraCacheEntry(cached)) {
@@ -149,7 +148,7 @@ export function createJiraCollectionReadActions(
 
     listJiraIssues: async (filter = 'assigned', limit = 30, options) => {
       const scope = getJiraReadScope(get().settings, options?.sourceContext)
-      const siteId = getSelectedJiraSiteId(get().jiraStatus)
+      const siteId = getJiraReadSiteId(get().jiraStatus, options)
       const statuses = normalizeJiraStatusSelection(options?.filters?.statuses).sort()
       const currentSprint = options?.filters?.currentSprint === true
       const filters =

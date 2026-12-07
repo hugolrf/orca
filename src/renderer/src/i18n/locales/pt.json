@@ -27667,8 +27667,6 @@
       "loading": "Carregando itens do Azure…",
       "noConnections": "Nenhuma conexão do Azure foi configurada neste computador.",
       "connection": "Conexão do Azure",
-      "access": "Esta conexão do Azure não tem acesso ao projeto.",
-      "unconfigured": "Esta conexão do Azure não tem uma credencial configurada.",
       "unavailable": "Não foi possível carregar os itens desta conexão do Azure.",
       "retry": "Tentar novamente",
       "empty": "Nenhum item encontrado no Azure."
