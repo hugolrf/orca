@@ -1519,7 +1519,7 @@ jobs:
         shell: bash
         run: |
           if [ "$DISABLE_TELEMETRY" = "true" ]; then
-            unset ORCA_BUILD_IDENTITY ORCA_DIAGNOSTICS_TOKEN_URL ORCA_POSTHOG_WRITE_KEY
+            unset ORCA_BUILD_IDENTITY ORCA_POSTHOG_WRITE_KEY
           fi
           if [ "$SHARED_JAVASCRIPT" = true ]; then
             RELEASE_JAVASCRIPT_ARTIFACT='config/scripts/release/javascript-artifacts/release-javascript-artifact.mjs'
