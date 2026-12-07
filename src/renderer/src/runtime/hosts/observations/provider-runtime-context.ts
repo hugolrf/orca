@@ -22,6 +22,15 @@ export function isEnvironmentRuntimeContextKey(key: string | null | undefined): 
   return key?.startsWith('runtime:') ?? false
 }
 
+export function getEnvironmentIdFromRuntimeContextKey(key: string): string | null {
+  if (!isEnvironmentRuntimeContextKey(key)) {
+    return null
+  }
+  const separator = key.indexOf('#', 'runtime:'.length)
+  const environmentId = key.slice('runtime:'.length, separator === -1 ? undefined : separator)
+  return environmentId || null
+}
+
 export function hasRemoteProviderRuntime(
   settings: Pick<GlobalSettings, 'activeRuntimeEnvironmentId'> | null | undefined
 ): boolean {

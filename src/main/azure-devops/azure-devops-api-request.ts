@@ -61,7 +61,7 @@ export function recordAzureDevOpsApiVersionRejection(
   return true
 }
 
-type AzureDevOpsAuthConfig = {
+export type AzureDevOpsAuthConfig = {
   apiBaseUrl: string | null
   pat: string | null
   accessToken: string | null
@@ -72,12 +72,15 @@ export type AzureDevOpsRequestOptions = {
   searchParams?: Record<string, string | number>
   timeoutMs?: number
   onResponse?: (response: Response) => void
+  method?: 'GET' | 'POST'
+  body?: unknown
+  redirect?: RequestRedirect
   // Why: only a single-resource fetch may read 404 as absent; list 404s mean repo/access failure.
   allowNotFound?: boolean
 }
 
-function envValue(name: string): string | null {
-  const value = process.env[name]?.trim() ?? ''
+function envValue(name: string, environment: NodeJS.ProcessEnv): string | null {
+  const value = environment[name]?.trim() ?? ''
   return value.length > 0 ? value : null
 }
 
@@ -88,12 +91,17 @@ export function normalizeAzureDevOpsApiBaseUrl(value: string): string {
     .replace(/\/_apis$/i, '')
 }
 
-export function getAzureDevOpsAuthConfig(): AzureDevOpsAuthConfig {
+export function getAzureDevOpsAuthConfig(
+  environment: NodeJS.ProcessEnv = process.env,
+  credential?: string
+): AzureDevOpsAuthConfig {
+  const suffix = credential ? `_${credential.toUpperCase()}` : ''
+  const read = (name: string): string | null => envValue(`${name}${suffix}`, environment)
   return {
-    apiBaseUrl: envValue('ORCA_AZURE_DEVOPS_API_BASE_URL'),
-    pat: envValue('ORCA_AZURE_DEVOPS_TOKEN') ?? envValue('ORCA_AZURE_DEVOPS_PAT'),
-    accessToken: envValue('ORCA_AZURE_DEVOPS_ACCESS_TOKEN'),
-    username: envValue('ORCA_AZURE_DEVOPS_USERNAME')
+    apiBaseUrl: read('ORCA_AZURE_DEVOPS_API_BASE_URL'),
+    pat: read('ORCA_AZURE_DEVOPS_TOKEN') ?? read('ORCA_AZURE_DEVOPS_PAT'),
+    accessToken: read('ORCA_AZURE_DEVOPS_ACCESS_TOKEN'),
+    username: read('ORCA_AZURE_DEVOPS_USERNAME')
   }
 }
 
@@ -157,16 +165,20 @@ export async function requestAzureDevOpsJsonAtBase<T>(
   baseUrl: string,
   path: string,
   options: AzureDevOpsRequestOptions = {},
-  // Creation preflight must distinguish lookup failure from an absent PR.
-  throwOnFailure = false
+  throwOnFailure = false,
+  config = getAzureDevOpsAuthConfig(),
+  request: typeof fetch = fetch
 ): Promise<T | null> {
-  const config = getAzureDevOpsAuthConfig()
   const doFetch = (url: URL): Promise<Response> =>
-    fetch(url, {
+    request(url, {
+      method: options.method,
       headers: {
         Accept: 'application/json',
+        ...(options.body === undefined ? {} : { 'Content-Type': 'application/json' }),
         ...authHeaders(config)
       },
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      redirect: options.redirect,
       signal: AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS)
     })
   try {

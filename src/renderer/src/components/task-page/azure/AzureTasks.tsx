@@ -15,8 +15,10 @@ import type {
   AzureTaskConnection,
   AzureTaskList
 } from '../../../../../shared/work-items/azure-task-contract'
+import { getAzureTasksApi } from './azure-task-client'
+import type { RuntimeClientTarget } from '../../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 
-export function AzureTasks(): React.JSX.Element {
+export function AzureTasks({ target }: { target: RuntimeClientTarget }): React.JSX.Element {
   const t = useTranslate()
   const [connections, setConnections] = useState<AzureTaskConnection[] | null>(null)
   const [selectedId, setSelectedId] = useState('')
@@ -24,23 +26,25 @@ export function AzureTasks(): React.JSX.Element {
 
   useEffect(() => {
     let current = true
-    window.api.azureTasks.connections().then(
-      (rows) => {
-        if (current) {
-          setConnections(rows)
-          setSelectedId(rows[0]?.id ?? '')
+    getAzureTasksApi(target)
+      .connections()
+      .then(
+        (rows) => {
+          if (current) {
+            setConnections(rows)
+            setSelectedId(rows[0]?.id ?? '')
+          }
+        },
+        () => {
+          if (current) {
+            setFailed(true)
+          }
         }
-      },
-      () => {
-        if (current) {
-          setFailed(true)
-        }
-      }
-    )
+      )
     return () => {
       current = false
     }
-  }, [])
+  }, [target])
 
   return (
     <section
@@ -76,36 +80,48 @@ export function AzureTasks(): React.JSX.Element {
               ))}
             </SelectContent>
           </Select>
-          <AzureWorkItems key={selectedId} connectionId={selectedId} />
+          <AzureWorkItems
+            key={`${target.kind === 'environment' ? target.environmentId : 'local'}:${selectedId}`}
+            connectionId={selectedId}
+            target={target}
+          />
         </>
       )}
     </section>
   )
 }
 
-function AzureWorkItems({ connectionId }: { connectionId: string }): React.JSX.Element {
+function AzureWorkItems({
+  connectionId,
+  target
+}: {
+  connectionId: string
+  target: RuntimeClientTarget
+}): React.JSX.Element {
   const t = useTranslate()
   const [result, setResult] = useState<AzureTaskList | null>(null)
   const [revision, setRevision] = useState(0)
 
   useEffect(() => {
     let current = true
-    window.api.azureTasks.list(connectionId).then(
-      (value) => {
-        if (current) {
-          setResult(value)
+    getAzureTasksApi(target)
+      .list(connectionId)
+      .then(
+        (value) => {
+          if (current) {
+            setResult(value)
+          }
+        },
+        () => {
+          if (current) {
+            setResult({ ok: false, reason: 'unavailable' })
+          }
         }
-      },
-      () => {
-        if (current) {
-          setResult({ ok: false, reason: 'unavailable' })
-        }
-      }
-    )
+      )
     return () => {
       current = false
     }
-  }, [connectionId, revision])
+  }, [connectionId, revision, target])
 
   if (!result) {
     return (

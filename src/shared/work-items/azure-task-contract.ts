@@ -1,7 +1,11 @@
+import { z } from 'zod'
+import { lazyZodSchema } from '../schema/lazy-zod-schema'
+
 export type AzureTaskConnection = {
   id: string
   organization: string
   project: string
+  credential?: string
 }
 
 export type AzureTaskRow = {
@@ -20,3 +24,8 @@ export type AzureTasksApi = {
   connections(): Promise<AzureTaskConnection[]>
   list(connectionId: string): Promise<AzureTaskList>
 }
+
+export const AzureTaskConnectionsParams = lazyZodSchema(() => z.strictObject({}))
+export const AzureTaskListParams = lazyZodSchema(() =>
+  z.strictObject({ connectionId: z.string().min(1).max(32) })
+)

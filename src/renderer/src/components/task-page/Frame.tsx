@@ -6,6 +6,7 @@ import type { TaskPageComposerActionsModel } from './use-task-page-composer-acti
 import { TaskPageListChrome } from './ListChrome'
 import { TaskPageContent } from './Content'
 import { RailPage, RailPageBody } from '@/components/rail-page/RailPage'
+import { getEnvironmentIdFromRuntimeContextKey } from '@/runtime/hosts/observations/provider-runtime-context'
 export function TaskPageFrame({
   model
 }: {
@@ -16,12 +17,18 @@ export function TaskPageFrame({
     () => ({ selected: azureSelected, select: setAzureSelected }),
     [azureSelected]
   )
+  const azureTarget = useMemo(() => {
+    const environmentId = getEnvironmentIdFromRuntimeContextKey(model.providerRuntimeContextKey)
+    return environmentId
+      ? ({ kind: 'environment', environmentId } as const)
+      : ({ kind: 'local' } as const)
+  }, [model.providerRuntimeContextKey])
   return (
     <AzureTaskSelection.Provider value={selection}>
       <RailPage>
         {azureSelected ? <TaskPageListBands model={model} /> : <TaskPageListChrome model={model} />}
         <RailPageBody>
-          {azureSelected ? <AzureTasks /> : <TaskPageContent model={model} />}
+          {azureSelected ? <AzureTasks target={azureTarget} /> : <TaskPageContent model={model} />}
         </RailPageBody>
       </RailPage>
     </AzureTaskSelection.Provider>

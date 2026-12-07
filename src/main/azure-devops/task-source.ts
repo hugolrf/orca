@@ -3,6 +3,12 @@ import type {
   AzureTaskList,
   AzureTaskRow
 } from '../../shared/work-items/azure-task-contract'
+import {
+  azureDevOpsTokenConfigured,
+  getAzureDevOpsAuthConfig,
+  normalizeAzureDevOpsApiBaseUrl,
+  requestAzureDevOpsJsonAtBase
+} from './azure-devops-api-request'
 
 const FIELDS = ['System.Title', 'System.WorkItemType', 'System.State'] as const
 type WorkItemRead = { query: string } | { ids: number[]; fields: typeof FIELDS }
@@ -11,6 +17,22 @@ const LIMIT = 50
 const QUERY =
   'SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = @project ORDER BY [System.ChangedDate] DESC'
 const ID = /^[A-Za-z][A-Za-z0-9_]{0,31}$/
+
+function resolveProjectUrl(connection: AzureTaskConnection, apiBaseUrl: string | null): string {
+  if (!apiBaseUrl) {
+    return `https://dev.azure.com/${connection.organization}/${encodeURIComponent(connection.project)}`
+  }
+  const base = new URL(normalizeAzureDevOpsApiBaseUrl(apiBaseUrl))
+  const segments = base.pathname.split('/').filter(Boolean).map(decodeURIComponent)
+  if (base.hostname === 'dev.azure.com' && segments.length === 0) {
+    segments.push(connection.organization)
+  }
+  if (segments.at(-1)?.toLowerCase() !== connection.project.toLowerCase()) {
+    segments.push(connection.project)
+  }
+  base.pathname = segments.map(encodeURIComponent).join('/')
+  return base.toString().replace(/\/$/, '')
+}
 const ORGANIZATION = /^[A-Za-z0-9][A-Za-z0-9-]{0,49}$/
 
 export function parseAzureTaskConnections(value: string | undefined): AzureTaskConnection[] {
@@ -29,7 +51,7 @@ export function parseAzureTaskConnections(value: string | undefined): AzureTaskC
     if (!connection || typeof connection !== 'object') {
       continue
     }
-    const { id, organization, project } = connection
+    const { id, organization, project, credential } = connection
     if (
       typeof id !== 'string' ||
       !ID.test(id) ||
@@ -41,12 +63,13 @@ export function parseAzureTaskConnections(value: string | undefined): AzureTaskC
       project.length > 128 ||
       /[\\/?#%]/u.test(project) ||
       project === '.' ||
-      project === '..'
+      project === '..' ||
+      (credential !== undefined && (typeof credential !== 'string' || !ID.test(credential)))
     ) {
       continue
     }
     seen.add(id.toUpperCase())
-    connections.push({ id, organization, project })
+    connections.push({ id, organization, project, ...(credential ? { credential } : {}) })
   }
   return connections
 }
@@ -59,34 +82,37 @@ export async function listAzureTasks(
   const connection = parseAzureTaskConnections(environment.ORCA_AZURE_TASK_CONNECTIONS).find(
     (candidate) => candidate.id === id
   )
-  const token =
-    connection && environment[`ORCA_AZURE_TASK_TOKEN_${connection.id.toUpperCase()}`]?.trim()
-  if (!connection || !token) {
+  if (!connection) {
+    return { ok: false, reason: 'unconfigured' }
+  }
+  const auth = getAzureDevOpsAuthConfig(environment, connection.credential)
+  if (!azureDevOpsTokenConfigured(auth)) {
     return { ok: false, reason: 'unconfigured' }
   }
 
-  const projectUrl = `https://dev.azure.com/${connection.organization}/${encodeURIComponent(connection.project)}`
-  const getJson = async (path: string, body: WorkItemRead): Promise<unknown> => {
-    const response = await request(`${projectUrl}/_apis/wit/${path}`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Basic ${Buffer.from(`:${token}`).toString('base64')}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json'
+  const projectUrl = resolveProjectUrl(connection, auth.apiBaseUrl)
+  const getJson = async (
+    path: string,
+    body: WorkItemRead,
+    searchParams?: Record<string, string | number>
+  ): Promise<unknown> =>
+    requestAzureDevOpsJsonAtBase(
+      projectUrl,
+      `/_apis/wit/${path}`,
+      {
+        method: 'POST',
+        body,
+        searchParams,
+        redirect: 'error',
+        timeoutMs: 10_000
       },
-      body: JSON.stringify(body),
-      redirect: 'error',
-      signal: AbortSignal.timeout(10_000)
-    })
-    if (!response.ok) {
-      await response.body?.cancel().catch(() => {})
-      throw new Error(response.status === 401 || response.status === 403 ? 'access' : 'unavailable')
-    }
-    return response.json()
-  }
+      true,
+      auth,
+      request
+    )
 
   try {
-    const result = await getJson(`wiql?api-version=7.1&$top=${LIMIT}`, { query: QUERY })
+    const result = await getJson('wiql', { query: QUERY }, { $top: LIMIT })
     if (!isRecord(result) || !Array.isArray(result.workItems)) {
       return { ok: false, reason: 'unavailable' }
     }
@@ -100,7 +126,7 @@ export async function listAzureTasks(
     if (ids.length === 0) {
       return { ok: true, items: [] }
     }
-    const batch = await getJson('workitemsbatch?api-version=7.1', { ids, fields: FIELDS })
+    const batch = await getJson('workitemsbatch', { ids, fields: FIELDS })
     if (!isRecord(batch) || !Array.isArray(batch.value)) {
       return { ok: false, reason: 'unavailable' }
     }
@@ -131,7 +157,8 @@ export async function listAzureTasks(
   } catch (error) {
     return {
       ok: false,
-      reason: error instanceof Error && error.message === 'access' ? 'access' : 'unavailable'
+      reason:
+        error instanceof Error && /HTTP (401|403)$/.test(error.message) ? 'access' : 'unavailable'
     }
   }
 }
