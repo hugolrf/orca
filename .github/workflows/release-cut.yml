@@ -364,6 +364,11 @@ jobs:
               explicit_rc="${explicit#*-rc.}"
               explicit_rc="${explicit_rc%%.*}"
               highest_explicit_rc="$(highest_rc_for_base "$explicit_base")"
+              if [[ "$GITHUB_REPOSITORY" == "hugolrf/orca" && "$KIND" == "rc" && "$explicit_rc" == "$highest_explicit_rc" ]] &&
+                [[ "$(git rev-parse --verify "refs/tags/v${explicit}^{commit}" 2>/dev/null)" == "$(git rev-parse HEAD)" ]] &&
+                [[ "$(release_draft_state "v$explicit")" == "true" ]]; then
+                recover_unpublished_tag "v$explicit" "matching draft at requested commit"
+              fi
               if [[ -n "$highest_explicit_rc" && "$explicit_rc" -le "$highest_explicit_rc" ]]; then
                 # kind=rc resumes only latest stable’s next patch; minor/major RC series require explicit overrides,
                 # or the suggested remedy would cut an unrelated release.
@@ -957,7 +962,7 @@ jobs:
         include:
           - os: ubuntu-latest
             platform: linux
-          - os: macos-15
+          - os: macos-26
             platform: mac
 
     steps:
@@ -1065,7 +1070,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             platform: mac
           - os: windows-2022
             platform: windows
