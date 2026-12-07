@@ -1670,7 +1670,7 @@ jobs:
       # Why: SignPath signs GitHub workflow artifacts, so Windows builds must
       # upload only after the production-signed installer has been returned.
       - name: Build Windows release artifacts
-        if: startsWith(matrix.platform, 'win') && github.run_attempt == 1
+        if: startsWith(matrix.platform, 'win') && (github.run_attempt == 1 || github.repository == 'hugolrf/orca')
         uses: nick-fields/retry@v4
         with:
           timeout_minutes: 30
@@ -1685,7 +1685,7 @@ jobs:
           ORCA_WIN_UNINSTALLER_EXPORT_PATH: ${{ runner.temp }}\uninstaller-signing\unsigned\orca-uninstaller.exe
 
       - name: Verify Windows node-pty ConPTY runtime
-        if: startsWith(matrix.platform, 'win') && github.run_attempt == 1
+        if: startsWith(matrix.platform, 'win') && (github.run_attempt == 1 || github.repository == 'hugolrf/orca')
         shell: pwsh
         run: |
           $runtimeDir = "$env:WIN_UNPACKED_DIR/resources/node_modules/node-pty/build/Release"
