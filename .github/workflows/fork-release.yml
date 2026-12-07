@@ -458,3 +458,20 @@ jobs:
         if-no-files-found: error
         retention-days: 7
         overwrite: true
+  mobile_web_bundle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        ref: "${{ inputs.ref }}"
+        persist-credentials: false
+    - uses: "./.github/actions/install-node-dependencies"
+    - uses: "./.github/actions/build-mobile-web-bundle"
+    - uses: actions/upload-artifact@v7
+      with:
+        name: orcad-mobile-web-bundle
+        path: out/mobile-web/
+        if-no-files-found: error
+        retention-days: 1
+        overwrite: true
