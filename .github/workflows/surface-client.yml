@@ -8,6 +8,7 @@ permissions:
   actions: read
 jobs:
   javascript:
+    if: ${{ !contains(github.event.head_commit.message, '[retry-mac-rc4]') }}
     uses: ./.github/workflows/release-javascript.yml
     with:
       ref: ${{ github.sha }}
@@ -69,18 +70,20 @@ jobs:
           if-no-files-found: error
   mac-servers:
     needs: javascript
+    if: ${{ !cancelled() && (needs.javascript.result == 'success' || contains(github.event.head_commit.message, '[retry-mac-rc4]')) }}
     runs-on: macos-26
     timeout-minutes: 75
     env:
       ORCA_BACKGROUND_LAUNCH: '1'
       ORCA_RELEASE_JAVASCRIPT_BUILD_IDENTITY: dev
-      ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA: ${{ github.sha }}
+      ORCA_RELEASE_JAVASCRIPT_SOURCE_SHA: ${{ contains(github.event.head_commit.message, '[retry-mac-rc4]') && 'e46e89c4b7e5bb2b33db45e150ddb5d916c193c2' || github.sha }}
       ORCA_DIAGNOSTICS_TOKEN_URL: https://orca.dev/diagnostics/token
       CSC_IDENTITY_AUTO_DISCOVERY: 'false'
       NODE_OPTIONS: --max-old-space-size=4096
     steps:
       - uses: actions/checkout@v6
         with:
+          ref: ${{ contains(github.event.head_commit.message, '[retry-mac-rc4]') && 'e46e89c4b7e5bb2b33db45e150ddb5d916c193c2' || github.sha }}
           persist-credentials: false
       - uses: pnpm/setup@v2
         with:
@@ -93,6 +96,8 @@ jobs:
       - run: node config/scripts/release/verify-fork-identity.mjs
       - uses: actions/download-artifact@v8
         with:
+          run-id: ${{ contains(github.event.head_commit.message, '[retry-mac-rc4]') && '47952354126' || github.run_id }}
+          github-token: ${{ github.token }}
           name: release-javascript
           path: .build/release-javascript
       - run: node config/scripts/release/javascript-artifacts/release-javascript-artifact.mjs restore
@@ -138,5 +143,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: orca-mac-servers-arm64
-          path: dist/orca-macos-arm64.zip
+          path: dist/Orca-*-arm64-mac.zip
           if-no-files-found: error
