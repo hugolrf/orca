@@ -1,4 +1,6 @@
 import { RailPageScroll } from '@/components/rail-page/RailPage'
+import { useEffect, useState } from 'react'
+import { jiraStatusForTarget } from '@/runtime/jira/runtime-jira-project-client'
 import { toast } from 'sonner'
 import { activateAndRevealWorktree } from '@/lib/workspace/activation/worktree-activation'
 import type { TaskPageComposerActionsModel } from '../use-task-page-composer-actions'
@@ -67,10 +69,32 @@ export function TaskPageJiraContent({
     jiraCurrentSprint,
     setJiraCurrentSprint,
     jiraTaskSourceContext,
+    jiraTaskSourceContexts,
     jiraTaskSourceScopeKey,
     accountBackedTaskSourceHostId,
     setJiraRefreshNonce
   } = model
+  const [connectedHost, setConnectedHost] = useState<string | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    setConnectedHost(null)
+    if (taskSource === 'jira' && !jiraConnected) {
+      for (const { hostId } of jiraTaskSourceContexts) {
+        if (hostId === accountBackedTaskSourceHostId) continue
+        const target = ipcOrRuntimeTargetForHostId(hostId)
+        if (!target) continue
+        void jiraStatusForTarget(target, controller.signal).then(
+          (status) => {
+            if (status.connected && !controller.signal.aborted) setConnectedHost(hostId)
+          },
+          () => undefined
+        )
+      }
+    }
+    return () => controller.abort()
+  }, [accountBackedTaskSourceHostId, jiraConnected, jiraTaskSourceContexts, taskSource])
+  const canShowIssues =
+    jiraConnected || jiraTaskSourceContexts.some(({ hostId }) => hostId === connectedHost)
   const boardTarget = ipcOrRuntimeTargetForHostId(
     jiraTaskSourceContext?.hostId ?? accountBackedTaskSourceHostId
   )
@@ -82,11 +106,11 @@ export function TaskPageJiraContent({
     boardTarget ? boardTargetContextKey : null
   ])
   return taskSource === 'jira' ? (
-    !jiraStatusReady ? (
+    !jiraStatusReady && !canShowIssues ? (
       <div className="mt-4 flex items-center justify-center py-14">
         <LoaderCircle className="size-5 animate-spin text-muted-foreground" />
       </div>
-    ) : !jiraConnected ? (
+    ) : !canShowIssues ? (
       <div className="mt-4 flex flex-col items-center justify-center rounded-md border border-border/50 bg-muted/50 px-6 py-14 text-center shadow-sm">
         <JiraIcon className="mb-4 size-8 text-muted-foreground/60" />
         <p className="text-base font-medium text-foreground">
